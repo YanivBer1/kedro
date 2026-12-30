@@ -7,6 +7,7 @@ from __future__ import annotations
 import io
 import logging
 import mimetypes
+import os
 import re
 import typing
 from collections.abc import Callable, Iterable, KeysView
@@ -808,7 +809,11 @@ class OmegaConfigLoader(AbstractConfigLoader):
         path = Path(path_str)
         conf_path = Path(self.conf_source).resolve().as_posix()
         if self._protocol == "file":
-            path = path.resolve()
+            # Normalise ".." without following symlinks: a visible config file
+            # that links to a hidden target (e.g. a Kubernetes ConfigMap mount,
+            # parameters.yml -> ..data/parameters.yml) must not be treated
+            # as hidden. See #5913.
+            path = Path(os.path.abspath(os.path.normpath(path)))
         posix_path = path.as_posix()
         if posix_path.startswith(conf_path):
             posix_path = posix_path.replace(conf_path, "")

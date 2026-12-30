@@ -1182,6 +1182,36 @@ class TestOmegaConfigLoader:
         conf = OmegaConfigLoader(conf_source)
         assert not conf._is_hidden(hidden_path)
 
+    def test_symlink_to_hidden_target_is_loaded(self, tmp_path):
+        """A config file symlinked to a hidden target (Kubernetes ConfigMap
+        layout) is loaded, see #5913."""
+        base_dir = tmp_path / _BASE_ENV
+        (tmp_path / _DEFAULT_RUN_ENV).mkdir()
+        data_dir = base_dir / "..2026_12_26"
+        data_dir.mkdir(parents=True)
+        (data_dir / "parameters.yml").write_text("learning_rate: 0.1\n")
+        (base_dir / "..data").symlink_to(data_dir.name)
+        (base_dir / "parameters.yml").symlink_to("..data/parameters.yml")
+        (base_dir / "parameters_extra.yml").write_text("seed: 1\n")
+
+        conf = OmegaConfigLoader(
+            tmp_path, base_env=_BASE_ENV, default_run_env=_DEFAULT_RUN_ENV
+        )
+        assert conf["parameters"] == {"seed": 1, "learning_rate": 0.1}
+
+    def test_hidden_symlink_name_is_ignored(self, tmp_path):
+        """A symlink whose own name is hidden is still ignored, see #5913."""
+        base_dir = tmp_path / _BASE_ENV
+        (tmp_path / _DEFAULT_RUN_ENV).mkdir()
+        base_dir.mkdir()
+        (base_dir / "parameters.yml").write_text("seed: 1\n")
+        (base_dir / ".parameters_hidden.yml").symlink_to("parameters.yml")
+
+        conf = OmegaConfigLoader(
+            tmp_path, base_env=_BASE_ENV, default_run_env=_DEFAULT_RUN_ENV
+        )
+        assert conf["parameters"] == {"seed": 1}
+
     def test_ignore_ipynb_checkpoints(self, tmp_path, mocker):
         conf = OmegaConfigLoader(tmp_path, default_run_env=_BASE_ENV)
         base_path = tmp_path / _BASE_ENV / "parameters.yml"
