@@ -621,15 +621,28 @@ class OmegaConfigLoader(AbstractConfigLoader):
             )
 
     def _get_all_keys(self, cfg: Any, parent_key: str = "") -> set[str]:
+        keys, _ = self._get_all_keys_and_mappings(cfg, parent_key)
+        return keys
+
+    def _get_all_keys_and_mappings(
+        self, cfg: Any, parent_key: str = ""
+    ) -> tuple[set[str], set[str]]:
+        """Return the dotted leaf keys and the dotted keys of nested mappings."""
         keys: set[str] = set()
+        mappings: set[str] = set()
 
         for key, value in cfg.items():
             full_key = f"{parent_key}.{key}" if parent_key else key
             if isinstance(value, dict):
-                keys.update(self._get_all_keys(value, full_key))
+                mappings.add(full_key)
+                sub_keys, sub_mappings = self._get_all_keys_and_mappings(
+                    value, full_key
+                )
+                keys.update(sub_keys)
+                mappings.update(sub_mappings)
             else:
                 keys.add(full_key)
-        return keys
+        return keys, mappings
 
     def _is_valid_config_path(self, path: Path) -> bool:
         """Check if given path is a file path and file type is yaml or json."""
@@ -728,11 +741,15 @@ class OmegaConfigLoader(AbstractConfigLoader):
             _register_resolver(name=name, resolver=resolver_fn, **resolver_kwargs)
 
     def _check_duplicates(self, key: str, config_per_file: dict[Path, Any]) -> None:
+        seen_files_to_mappings: dict[Path, set[str]] = {}
         if key == "parameters":
-            seen_files_to_keys = {
-                file: self._get_all_keys(OmegaConf.to_container(config, resolve=False))
-                for file, config in config_per_file.items()
-            }
+            seen_files_to_keys = {}
+            for file, config in config_per_file.items():
+                leaves, mappings = self._get_all_keys_and_mappings(
+                    OmegaConf.to_container(config, resolve=False)
+                )
+                seen_files_to_keys[file] = leaves
+                seen_files_to_mappings[file] = mappings
         else:
             seen_files_to_keys = {
                 file: set(config.keys()) for file, config in config_per_file.items()
@@ -747,6 +764,11 @@ class OmegaConfigLoader(AbstractConfigLoader):
                 config2 = seen_files_to_keys[filepath2]
 
                 combined_keys = config1 & config2
+                # A key that is a mapping in one file and a plain value in the
+                # other is a clash too, but the leaf keys never meet. See #5914.
+                mappings1 = seen_files_to_mappings.get(filepath1, set())
+                mappings2 = seen_files_to_mappings.get(filepath2, set())
+                combined_keys |= (config1 & mappings2) | (config2 & mappings1)
                 overlapping_keys = {
                     key for key in combined_keys if not key.startswith("_")
                 }

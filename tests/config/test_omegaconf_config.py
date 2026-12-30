@@ -423,6 +423,29 @@ class TestOmegaConfigLoader:
         )
 
     @use_config_dir
+    @pytest.mark.parametrize(
+        "config_2",
+        [
+            {"model_options": None},
+            {"model_options": 0.5},
+            {"model_options": {"split": None}},
+        ],
+    )
+    def test_parameter_mapping_clashing_with_value(self, tmp_path, config_2):
+        """Check the error if a parameter key is a mapping in one file and a
+        plain value in another file, see #5914."""
+        _write_yaml(
+            tmp_path / _BASE_ENV / "parameters.yml",
+            {"model_options": {"split": {"test_size": 0.2}, "random_state": 3}},
+        )
+        _write_yaml(tmp_path / _BASE_ENV / "parameters_data_science.yml", config_2)
+
+        with pytest.raises(ValueError, match=r"Duplicate keys found in "):
+            OmegaConfigLoader(
+                tmp_path, base_env=_BASE_ENV, default_run_env=_DEFAULT_RUN_ENV
+            )["parameters"]
+
+    @use_config_dir
     def test_pattern_key_not_found(self, tmp_path):
         """Check the error if no config files satisfy a given pattern"""
         key = "non-existent-pattern"
